@@ -1,0 +1,40 @@
+name: Keep Streamlit App Alive
+
+on:
+  schedule:
+    - cron: '0 */8 * * *'
+  workflow_dispatch: 
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Playwright
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+
+      - name: Visit Streamlit App
+        run: |
+          python - << 'EOF'
+          from playwright.sync_api import sync_playwright
+          import time
+
+          URL = "https://mizanak.streamlit.app/"
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch(headless=True)
+              page = browser.new_page()
+              print(f"Opening {URL}...")
+              page.goto(URL, timeout=60000)
+
+              time.sleep(40)
+
+              browser.close()
+              print("Done!")
+          EOF
