@@ -33,7 +33,7 @@ jobs:
               print(f"Opening {URL}...")
               page.goto(URL, timeout=60000)
 
-              time.sleep(40)
+              time.sleep(55)
 
               browser.close()
               print("Done!")
