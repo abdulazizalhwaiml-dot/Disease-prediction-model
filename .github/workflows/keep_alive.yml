@@ -2,8 +2,9 @@ name: Keep Streamlit App Alive
 
 on:
   schedule:
-    - cron: '0 */8 * * *'
-  workflow_dispatch: 
+    # يعمل كل 4 ساعات في الدقيقة 23 (لتفادي ازدحام الدقيقة 00 في GitHub)
+    - cron: '23 */4 * * *'
+  workflow_dispatch:
 
 jobs:
   ping:
@@ -19,22 +20,93 @@ jobs:
           pip install playwright
           playwright install --with-deps chromium
 
-      - name: Visit Streamlit App
+      - name: Keep Alive & Verify Streamlit App
         run: |
           python - << 'EOF'
-          from playwright.sync_api import sync_playwright
+          import sys
           import time
+          from playwright.sync_api import sync_playwright
 
           URL = "https://mizanak.streamlit.app/"
 
+          def find_and_click_wake_button(page):
+              selectors = [
+                  'button:has-text("Yes, get this app back up!")',
+                  'button:has-text("get this app back up")',
+              ]
+              for frame in page.frames:
+                  for sel in selectors:
+                      try:
+                          btn = frame.locator(sel)
+                          if btn.count() > 0 and btn.first.is_visible():
+                              print(f"App is asleep! Clicking wake button ({sel})...")
+                              btn.first.click()
+                              return True
+                      except Exception:
+                          pass
+              return False
+
+          def is_app_loaded(page):
+              for frame in page.frames:
+                  try:
+                      container = frame.locator('[data-testid="stAppViewContainer"]')
+                      if container.count() > 0 and container.first.is_visible():
+                          return True
+                  except Exception:
+                      pass
+              return False
+
           with sync_playwright() as p:
               browser = p.chromium.launch(headless=True)
-              page = browser.new_page()
-              print(f"Opening {URL}...")
-              page.goto(URL, timeout=60000)
+              context = browser.new_context(
+                  viewport={"width": 1280, "height": 800},
+                  user_agent=(
+                      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                      "AppleWebKit/537.36 (KHTML, like Gecko) "
+                      "Chrome/131.0.0.0 Safari/537.36"
+                  ),
+              )
+              page = context.new_page()
 
-              time.sleep(55)
+              print(f"Opening {URL} ...")
+              page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+
+              # ينتظر حتى 3 دقائق: يضغط زر الإيقاظ إن وجد ثم يتأكد من تحميل التطبيق
+              max_wait = 180
+              start = time.time()
+              woke_clicked = False
+              loaded = False
+
+              while time.time() - start < max_wait:
+                  if is_app_loaded(page):
+                      loaded = True
+                      print("Streamlit app container is visible!")
+                      break
+                  if not woke_clicked and find_and_click_wake_button(page):
+                      woke_clicked = True
+                      print("Wake button clicked. Waiting for app to boot...")
+                  time.sleep(5)
+
+              if not loaded:
+                  print("ERROR: App failed to load within 3 minutes!", file=sys.stderr)
+                  page.screenshot(path="failure.png", full_page=True)
+                  browser.close()
+                  sys.exit(1)
+
+              # محاكاة نشاط مستخدم حقيقي لتسجيل الجلسة في Streamlit
+              page.mouse.move(500, 350)
+              page.mouse.wheel(0, 300)
+              time.sleep(10)
+              page.mouse.wheel(0, -300)
+              time.sleep(15)
 
               browser.close()
-              print("Done!")
+              print("SUCCESS: App is confirmed awake and active!")
           EOF
+
+      - name: Upload failure screenshot
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-screenshot
+          path: failure.png
